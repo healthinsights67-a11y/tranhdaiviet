@@ -8,7 +8,11 @@ import {
   Save,
   Trash2,
   AlertCircle,
-  BellRing
+  BellRing,
+  Download,
+  FileSpreadsheet,
+  FileJson,
+  CheckCircle2
 } from 'lucide-react';
 import { 
   Dialog, 
@@ -37,6 +41,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { db, doc, onSnapshot, setDoc, serverTimestamp, auth } from '@/src/lib/firebase';
 import { clearAllAppData } from '@/src/services/dataService';
+import {
+  exportFullDatabase,
+  ExportFormat,
+  DatabaseExportProgress,
+  DatabaseExportResult,
+} from '@/src/services/databaseExportService';
 import { NotificationSettings } from '@/src/components/settings/NotificationSettings';
 
 interface SettingsDialogProps {
@@ -61,6 +71,43 @@ export function SettingsDialog({ trigger, open, onOpenChange }: SettingsDialogPr
     folderPath: '/kho_anh_video'
   });
   const [isLoading, setIsLoading] = React.useState(false);
+  const [exportingFormat, setExportingFormat] = React.useState<ExportFormat | null>(null);
+  const [exportProgress, setExportProgress] = React.useState<DatabaseExportProgress | null>(null);
+  const [lastExportResult, setLastExportResult] = React.useState<DatabaseExportResult | null>(null);
+
+  const handleExportDatabase = async (format: ExportFormat) => {
+    if (exportingFormat) return;
+    setExportingFormat(format);
+    setExportProgress({ completed: 0, total: 1, currentLabel: 'Đang khởi tạo...' });
+    const toastId = toast.loading(
+      format === 'json'
+        ? 'Đang trích xuất toàn bộ Database sang JSON...'
+        : 'Đang trích xuất toàn bộ Database sang Excel nhiều sheet...'
+    );
+
+    try {
+      const result = await exportFullDatabase(format, (progress) => {
+        setExportProgress(progress);
+      });
+      setLastExportResult(result);
+
+      const warningText =
+        result.failedCollections.length > 0
+          ? ` (${result.failedCollections.length} bảng bị giới hạn quyền)`
+          : '';
+      toast.success(
+        `Đã tải về ${result.fileName} (${result.nonEmptyCollections} bảng có dữ liệu, ${result.totalDocuments} bản ghi)${warningText}`,
+        { id: toastId, duration: 5000 }
+      );
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Không thể xuất dữ liệu';
+      console.error('Export full database error:', error);
+      toast.error(`Lỗi xuất Database: ${message}`, { id: toastId });
+    } finally {
+      setExportingFormat(null);
+      setExportProgress(null);
+    }
+  };
 
   React.useEffect(() => {
     let unsubSnapshot: (() => void) | undefined;
@@ -365,8 +412,82 @@ export function SettingsDialog({ trigger, open, onOpenChange }: SettingsDialogPr
 
                 <TabsContent value="security" className="mt-0 space-y-8 animate-in fade-in-50 duration-300">
                    <div className="space-y-1 mb-2">
-                    <h3 className="text-lg font-bold text-foreground">Chính sách bảo mật</h3>
-                    <p className="text-xs text-muted-foreground font-medium">Quản lý cách thức hệ thống bảo vệ và sao lưu dữ liệu.</p>
+                    <h3 className="text-lg font-bold text-foreground">Sao lưu & Xuất Database</h3>
+                    <p className="text-xs text-muted-foreground font-medium">Trích xuất toàn bộ dữ liệu Firestore về máy tính để lưu trữ hoặc mở xem trên Excel.</p>
+                  </div>
+
+                  {/* Khối Xuất Toàn Bộ Database */}
+                  <div className="p-5 bg-rose-50/70 dark:bg-rose-950/20 border-2 border-rose-100 dark:border-rose-900/40 rounded-2xl space-y-4 shadow-sm">
+                    <div className="flex items-start gap-3">
+                      <div className="p-2.5 bg-white dark:bg-zinc-900 border border-rose-200 dark:border-rose-800 rounded-xl shrink-0 shadow-xs">
+                        <Download className="h-5 w-5 text-primary" />
+                      </div>
+                      <div className="space-y-1">
+                        <p className="text-sm font-bold text-foreground">Xuất toàn bộ cơ sở dữ liệu (Firestore)</p>
+                        <p className="text-[12px] text-muted-foreground leading-relaxed">
+                          Tự động quét và tải về toàn bộ dữ liệu (Khách hàng, Báo giá, Công việc, Thu chi, Kho gạo/khung/phụ kiện, Nhân sự, Tài khoản, Cấu hình...). Hoạt động miễn phí trực tiếp trên app.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <Button
+                        type="button"
+                        onClick={() => handleExportDatabase('excel')}
+                        disabled={exportingFormat !== null}
+                        className="h-11 rounded-xl font-bold text-xs bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        {exportingFormat === 'excel' ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <FileSpreadsheet className="h-4 w-4" />
+                        )}
+                        <span>Xuất Excel tổng hợp (.xlsx)</span>
+                      </Button>
+
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => handleExportDatabase('json')}
+                        disabled={exportingFormat !== null}
+                        className="h-11 rounded-xl font-bold text-xs border-rose-200 bg-white dark:bg-zinc-900 hover:bg-rose-50 text-rose-700 dark:text-rose-300 shadow-xs flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        {exportingFormat === 'json' ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <FileJson className="h-4 w-4" />
+                        )}
+                        <span>Xuất Backup gốc (.json)</span>
+                      </Button>
+                    </div>
+
+                    {exportProgress && (
+                      <div className="p-3 rounded-xl bg-white/90 dark:bg-zinc-900/90 border border-rose-200/70 space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] font-bold text-foreground">
+                          <span>Đang đọc: {exportProgress.currentLabel}</span>
+                          <span className="tabular-nums text-primary">
+                            {exportProgress.completed}/{exportProgress.total} bảng
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full bg-rose-100 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-primary transition-all duration-200"
+                            style={{
+                              width: `${Math.round((exportProgress.completed / Math.max(exportProgress.total, 1)) * 100)}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {lastExportResult && !exportProgress && (
+                      <div className="flex items-center gap-2 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200/80 px-3 py-2 rounded-xl">
+                        <CheckCircle2 className="h-4 w-4 shrink-0" />
+                        <span>
+                          Vừa xuất <strong>{lastExportResult.fileName}</strong> — {lastExportResult.nonEmptyCollections} bảng có dữ liệu, tổng {lastExportResult.totalDocuments} bản ghi.
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   <div className="divide-y border border-gray-200 rounded-2xl overflow-hidden bg-card text-card-foreground shadow-sm">
